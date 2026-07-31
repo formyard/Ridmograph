@@ -1,0 +1,9 @@
+node_modules
+dist
+.DS_Store
+*.local
+
+# Yarn PnP
+.pnp.cjs
+.pnp.loader.mjs
+.yarn/install-state.gz
