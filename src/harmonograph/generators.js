@@ -16,7 +16,7 @@ import { RadialSpectrum } from './RadialSpectrum'
 // while still visible" is the actual goal, not a fraction of something
 // tuned for a different kind of mark.
 const DEFAULT_INK = { strokeMin: 0.25, strokeRange: 4.5, alphaBase: 18, alphaRange: 90 }
-const RADIAL_INK = { strokeMin: 0.06, strokeRange: 0.35, alphaBase: 5, alphaRange: 22 }
+const RADIAL_INK = { strokeMin: 0.15, strokeRange: 1.2, alphaBase: 12, alphaRange: 55 }
 
 // Registry of pluggable mark-making systems. Each entry's `create` returns
 // an object implementing the shared generator contract: reset(), points

@@ -101,7 +101,13 @@ export class Harmonograph {
     this.freq.f3 += (targetF3 - this.freq.f3) * alpha
     this.freq.f4 += (targetF4 - this.freq.f4) * alpha
 
-    const ampScale = 0.18 + level * 0.55 + this.impulse * 0.6
+    // Capped so even a maxed-out impulse (2, see kick()) stacked on a
+    // full level=1 keeps the curve mostly on-canvas: 0.18 + 0.45 + 0.3 =
+    // 0.93 at the extreme, vs. the old 0.18 + 0.55 + 1.2 = 1.93 — nearly
+    // double the canvas's shorter dimension, which sent the curve flying
+    // off-screen on strong hits and produced long, wild straight-line
+    // excursions instead of a contained "flare."
+    const ampScale = 0.18 + level * 0.45 + this.impulse * 0.15
     const A = Math.min(this.width, this.height) * ampScale
     const jitterX = this.jitterAmount ? 1 + (Math.random() - 0.5) * 2 * this.jitterAmount : 1
     const jitterY = this.jitterAmount ? 1 + (Math.random() - 0.5) * 2 * this.jitterAmount : 1
