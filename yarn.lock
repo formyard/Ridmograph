@@ -553,6 +553,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"jsmediatags@npm:^3.9.7":
+  version: 3.9.7
+  resolution: "jsmediatags@npm:3.9.7"
+  dependencies:
+    xhr2: "npm:^0.1.4"
+  checksum: 10c0/fb5261652a6e8cbdc8df532b453d8068fee5a40eb79f512a760a507794d4ea15fecab6917c33d66c93d478a33d6592349135e9d1461328311aa3ad435fc39d5a
+  languageName: node
+  linkType: hard
+
 "libtess@npm:^1.2.2":
   version: 1.2.2
   resolution: "libtess@npm:1.2.2"
@@ -817,6 +826,7 @@ __metadata:
   resolution: "ridmograph@workspace:."
   dependencies:
     "@vitejs/plugin-vue": "npm:^6.0.8"
+    jsmediatags: "npm:^3.9.7"
     p5: "npm:^2.3.2"
     vite: "npm:^8.2.0"
     vue: "npm:^3.5.40"
@@ -1024,6 +1034,13 @@ __metadata:
   bin:
     node-which: bin/which.js
   checksum: 10c0/ca0b54f198f78bbc4b7c02e34bda8d335cb352e0adb4cbca1c37b1a957af3a879a82c4c27ca6525bc942f548d8b64f816ef6528360af9f3de55ffb9b979b620d
+  languageName: node
+  linkType: hard
+
+"xhr2@npm:^0.1.4":
+  version: 0.1.4
+  resolution: "xhr2@npm:0.1.4"
+  checksum: 10c0/9fc751dfc5696f239083eeee8a05f5efc6ca4eb09be40b705197d8b5d1aaa4c01a03290f26ed5618862dfaaef8016bb43ab68d26b87f5c46305a34cb81264278
   languageName: node
   linkType: hard
 
