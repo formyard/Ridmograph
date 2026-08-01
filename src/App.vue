@@ -124,6 +124,10 @@ import { harmonographToSVG, downloadSVG } from './harmonograph/exportSvg'
 import { GENERATORS, DEFAULT_STYLE, VOICE_PRESETS, LAYOUTS, DEFAULT_LAYOUT } from './harmonograph/generators'
 
 const analyzer = new AudioAnalyzer()
+// TEMPORARY debug hook — lets you inspect live AudioContext/audio-element
+// state from DevTools console while diagnosing the silent-playback issue.
+// Remove once that's resolved.
+window.__debugAnalyzer = analyzer
 analyzer.setOnEnded(() => {
   isActive.value = false
   clearInterval(readoutTimer)
