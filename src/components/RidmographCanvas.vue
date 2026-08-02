@@ -13,7 +13,19 @@ import {
   LAYOUTS,
   DEFAULT_LAYOUT,
   voiceSignature,
+  attractorSignature,
 } from '../harmonograph/generators'
+import { ReactionDiffusion } from '../harmonograph/ReactionDiffusion'
+
+const REACTION_DIFFUSION_STYLE = 'reactionDiffusion'
+// Sim-steps run per drawn frame — benchmarked at ~0.53ms/step for a
+// 160x100 grid (Node/V8, a reasonable proxy for browser V8's JIT), so 8
+// steps is ~4.2ms of the ~16.6ms/frame budget at 60fps, leaving headroom
+// for everything else. Gray-Scott patterns evolve gradually regardless,
+// so fewer steps/frame just means slower visual evolution, not a
+// functional problem — raise this if the pattern feels sluggish and
+// frame timing allows it.
+const RD_STEPS_PER_FRAME = 8
 
 const props = defineProps({
   analyzer: { type: Object, required: true },
@@ -36,7 +48,18 @@ let canvasReady = false
 
 // id -> { generator, ox, oy } — ox/oy are pixel offsets from canvas
 // center for this voice's start position (center / one of 4 corners).
+// Empty (unused) whenever styleName is reactionDiffusion — see rdSim.
 let voiceStates = new Map()
+
+// The shared Gray-Scott simulation for the reactionDiffusion style — one
+// instance total, not one per voice (see ReactionDiffusion.js's own
+// comment for why). rdBuffer is the small offscreen p5.Graphics its grid
+// gets rendered into each frame before being blitted, scaled up, onto the
+// main canvas; created lazily on first use since it needs a live p5
+// instance. Both live outside any generator's contract entirely.
+let rdSim = null
+let rdBuffer = null
+let rdFrameCount = 0
 
 // Fewer sub-steps per drawn frame reads as more faceted/sketchy; more
 // sub-steps trace a smoother curve. This is the other half of "roughness"
@@ -118,14 +141,36 @@ function centroidHueShift([r, g, b], centroid) {
   return hslToRgb(shifted, s, l)
 }
 
+// Grid resolution independent of canvas pixel size — a fixed sim
+// resolution upscaled via p.image() looks fine (Gray-Scott patterns are
+// inherently low-frequency) and means window resizes never need to touch
+// the simulation at all, unlike every other style's per-voice generator
+// width/height. Aspect-matched to the canvas so patterns don't stretch
+// into ellipses; clamped so extreme aspect ratios can't blow up the
+// per-step cost.
+function reactionDiffusionGridSize(w, h) {
+  const gridHeight = 100
+  const gridWidth = Math.max(100, Math.min(220, Math.round(gridHeight * (w / h))))
+  return { gridWidth, gridHeight }
+}
+
 function createVoiceStates(styleKey, layoutKey, w, h) {
+  if (styleKey === REACTION_DIFFUSION_STYLE) {
+    rdSim = new ReactionDiffusion(reactionDiffusionGridSize(w, h))
+    rdBuffer = null // recreated lazily at the new grid size on next draw
+    return new Map()
+  }
   const map = new Map()
   VOICE_PRESETS.forEach((preset, index) => {
     const entry = GENERATORS[styleKey] ?? GENERATORS[DEFAULT_STYLE]
+    // Each generator only reads the baseOverride keys it understands
+    // (f1..f4/p1..p3 for Harmonograph, a/b/c/d for StrangeAttractor) and
+    // ignores the rest, so merging both signatures here is simpler than
+    // branching on styleKey to pick the right one.
     const generator = entry.create({
       width: w,
       height: h,
-      baseOverride: voiceSignature(index, preset),
+      baseOverride: { ...voiceSignature(index, preset), ...attractorSignature(index) },
     })
     generator.configureRoughness?.(effectiveRoughness(0, props.roughnessBias))
     map.set(preset.id, { generator, ...positionOffsetFor(preset.id, layoutKey, w, h) })
@@ -142,6 +187,106 @@ function hexToRgb(hex) {
 
 function voiceConfig(id) {
   return props.voices.find((v) => v.id === id)
+}
+
+// Neutral dark tone shared with the app's own text/button color
+// (App.vue's #353536) rather than any per-voice color — this style is
+// deliberately monochrome (see ReactionDiffusion.js's header comment for
+// why coloring it per-voice isn't worth the extra complexity for a first
+// version).
+const RD_INK_RGB = [0x35, 0x35, 0x36]
+
+// Special-cased draw path for the reactionDiffusion style — runs the
+// shared simulation, injects each enabled voice's level/onset at its own
+// layout position, and renders by overwriting the whole canvas each
+// frame (not accumulating a persistent trace the way every other style
+// does; a chemical field is watched evolving, not trailed).
+function drawReactionDiffusion(p) {
+  if (!rdSim) return
+  if (!rdBuffer || rdBuffer.width !== rdSim.gridWidth || rdBuffer.height !== rdSim.gridHeight) {
+    rdBuffer?.remove()
+    rdBuffer = p.createGraphics(rdSim.gridWidth, rdSim.gridHeight)
+    rdBuffer.pixelDensity(1)
+    // createGraphics() attaches its own visible <canvas> to the page by
+    // default — this buffer is only ever read from (via loadPixels) and
+    // blitted into the main canvas via p.image(), never meant to be seen
+    // on its own. p5.Graphics doesn't expose .hide() in this p5 version,
+    // so drop to the raw DOM canvas element directly.
+    rdBuffer.canvas.style.display = 'none'
+  }
+
+  const readings = props.analyzer.getVoiceReadings(VOICE_PRESETS)
+  const tempoPace = props.analyzer.getTempoPace()
+
+  rdFrameCount++
+  let debugAmountSum = 0
+  for (const preset of VOICE_PRESETS) {
+    const config = voiceConfig(preset.id)
+    if (!config?.enabled) continue
+    const reading = readings[preset.id]
+    if (!reading) continue
+
+    const { ox, oy } = positionOffsetFor(preset.id, props.layoutName, p.width, p.height)
+    const gx = rdSim.gridWidth / 2 + (ox / p.width) * rdSim.gridWidth
+    const gy = rdSim.gridHeight / 2 + (oy / p.height) * rdSim.gridHeight
+
+    // A continuous trickle from level, plus a bigger one-off burst on
+    // this voice's own onset — same "ambient + hit" shape as kick()
+    // elsewhere, just expressed as injection amount instead of impulse.
+    // 0.3/0.9 rather than a smaller-looking 0.05/0.6: Gray-Scott's
+    // reaction term (u*v*v) is negligible until V concentration crosses
+    // a real threshold — verified empirically that weaker continuous
+    // injection just diffuses/decays away as a smooth blurry blob and
+    // never actually triggers pattern formation (fingering/spots), no
+    // matter how long it runs.
+    const amount = reading.level * 0.3 + (reading.onset ? reading.onsetStrength * 0.9 : 0)
+    debugAmountSum += amount
+    if (amount > 0) rdSim.inject(gx, gy, amount, 4)
+  }
+  if (rdFrameCount % 60 === 0) {
+    console.log('RD_FRAME_DEBUG ' + JSON.stringify({ rdFrameCount, debugAmountSum, gx0: rdSim.gridWidth/2, gy0: rdSim.gridHeight/2 }))
+  }
+
+  // Feed/kill drift gently with tempo so the pattern family itself
+  // shifts with the track's energy, not just where it's being fed —
+  // kept to a narrow band around the "coral" starting point (see
+  // ReactionDiffusion.js's reset()) since, like StrangeAttractor's
+  // a/b/c/d, Gray-Scott is sensitive enough that a wide swing can walk
+  // the pattern into a boring dead state rather than a livelier one.
+  const feedTarget = 0.035 + tempoPace * 0.01
+  const killTarget = 0.06 - tempoPace * 0.004
+  for (let i = 0; i < RD_STEPS_PER_FRAME; i++) rdSim.step(feedTarget, killTarget)
+
+  const [bgR, bgG, bgB] = hexToRgb(props.backgroundColor)
+  const [inkR, inkG, inkB] = RD_INK_RGB
+  rdBuffer.loadPixels()
+  const px = rdBuffer.pixels
+  const v = rdSim.v
+  for (let i = 0; i < v.length; i++) {
+    const t = v[i]
+    const o = i * 4
+    px[o] = bgR + (inkR - bgR) * t
+    px[o + 1] = bgG + (inkG - bgG) * t
+    px[o + 2] = bgB + (inkB - bgB) * t
+    px[o + 3] = 255
+  }
+  if (rdFrameCount % 60 === 0) {
+    let sumV = 0, maxV = 0
+    for (let i = 0; i < v.length; i++) { sumV += v[i]; maxV = Math.max(maxV, v[i]) }
+    console.log('RD_V_DEBUG ' + JSON.stringify({ rdFrameCount, avgV: sumV / v.length, maxV }))
+  }
+  rdBuffer.updatePixels()
+
+  // Every other style leaves the main canvas in blendMode(MULTIPLY) (see
+  // paintBackground()) so accumulating translucent strokes mix like ink.
+  // This style doesn't accumulate anything — it fully overwrites the
+  // canvas each frame — so it needs plain BLEND here; under MULTIPLY,
+  // p.image() would multiply this frame's pixels against every previous
+  // frame's already-drawn result instead of replacing it, compounding
+  // darker and darker until the whole canvas crushes to black within a
+  // few seconds (which is exactly what happened before this was here).
+  p.blendMode(p.BLEND)
+  p.image(rdBuffer, 0, 0, p.width, p.height)
 }
 
 // p5's default BLEND compositing means each new translucent stroke
@@ -166,6 +311,7 @@ function exportPNG(filename = 'ridmograph') {
 // applying it live would wipe whatever's already drawn.
 function reset() {
   for (const state of voiceStates.values()) state.generator.reset()
+  rdSim?.reset()
   if (p5Instance) {
     paintBackground(p5Instance, props.backgroundColor)
   }
@@ -175,6 +321,11 @@ defineExpose({
   exportPNG,
   reset,
   // One layer per voice, for SVG export — each keeps its own offset/color.
+  // For reactionDiffusion, voiceStates is intentionally empty (see
+  // createVoiceStates), so every layer here naturally comes out with an
+  // empty points array — SVG export ends up just a background rect, a
+  // deliberate no-op rather than a bug, since there are no vector points
+  // to export from a chemical field.
   getLayers: () =>
     VOICE_PRESETS.map((preset) => {
       const state = voiceStates.get(preset.id)
@@ -204,6 +355,11 @@ onMounted(() => {
 
     p.draw = () => {
       if (!props.isActive || !canvasReady) return
+
+      if (props.styleName === REACTION_DIFFUSION_STYLE) {
+        drawReactionDiffusion(p)
+        return
+      }
 
       const readings = props.analyzer.getVoiceReadings(VOICE_PRESETS)
       const cx = p.width / 2
@@ -246,6 +402,14 @@ onMounted(() => {
           ? props.analyzer.getVoiceBins(preset.lo, preset.hi, state.generator.ringSize)
           : null
 
+        // Point-cloud generators (StrangeAttractor) plot each iteration
+        // as its own dot rather than connecting consecutive ones with a
+        // line — a chaotic map's classic recognizable shape comes from
+        // scattered points; connecting every iteration, including the
+        // occasional larger jump near the map's folds, would read as a
+        // scribbly mess instead.
+        const isPointCloud = state.generator.pointCloud === true
+
         // Sub-stepping: compute several small points per drawn frame
         // instead of one big jump, so each straight p.line() segment only
         // covers a tiny slice of the curve's bend. Fewer sub-steps (high
@@ -254,11 +418,15 @@ onMounted(() => {
           const prev = state.generator.points[state.generator.points.length - 1]
           const stepLevel = isRingMode ? ringBins : reading.level
           const point = state.generator.step(stepLevel, FRAME_DT / substeps)
-          if (prev) {
-            // energy = this instant's band level plus any decaying kick
-            // impulse, so a hit visibly thickens/darkens the line as it
-            // happens rather than only the frame's average level.
-            const intensity = Math.min(1, point.energy / 1.2)
+          // energy = this instant's band level plus any decaying kick
+          // impulse, so a hit visibly thickens/darkens the mark as it
+          // happens rather than only the frame's average level.
+          const intensity = Math.min(1, point.energy / 1.2)
+          if (isPointCloud) {
+            p.stroke(ir, ig, ib, ink.alphaBase + intensity * ink.alphaRange)
+            p.strokeWeight(ink.strokeMin + intensity * ink.strokeRange)
+            p.point(point.x + cx + state.ox, point.y + cy + state.oy)
+          } else if (prev) {
             p.stroke(ir, ig, ib, ink.alphaBase + intensity * ink.alphaRange)
             p.strokeWeight(ink.strokeMin + intensity * ink.strokeRange)
             p.line(

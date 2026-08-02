@@ -7,4 +7,11 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   base: '/Ridmograph/',
   plugins: [vue()],
+  test: {
+    // Unit tests only (src/**/*.test.js) — e2e/ has its own Playwright
+    // config and runner, kept entirely separate since it needs a real
+    // browser + dev server rather than Vitest's jsdom/node environment.
+    include: ['src/**/*.test.js'],
+    environment: 'node',
+  },
 })

@@ -3,6 +3,12 @@ dist
 .DS_Store
 *.local
 
+# Playwright e2e test output
+test-results
+playwright-report
+blob-report
+playwright/.cache
+
 # Yarn PnP
 .pnp.cjs
 .pnp.loader.mjs

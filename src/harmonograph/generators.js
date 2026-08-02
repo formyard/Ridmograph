@@ -2,6 +2,8 @@ import { Harmonograph } from './Harmonograph'
 import { FlowTrail } from './FlowTrail'
 import { ChladniField } from './ChladniField'
 import { RadialSpectrum } from './RadialSpectrum'
+import { StrangeAttractor } from './StrangeAttractor'
+import { ReactionDiffusion } from './ReactionDiffusion'
 
 // How dark/thick each style's strokes are, read by RidmographCanvas.vue
 // instead of one hardcoded formula for every generator. A wandering-point
@@ -32,6 +34,18 @@ export const GENERATORS = {
     label: 'Radial Spectrum',
     create: (opts) => new RadialSpectrum(opts),
     ink: RADIAL_INK,
+  },
+  attractor: { label: 'Strange Attractor', create: (opts) => new StrangeAttractor(opts), ink: DEFAULT_INK },
+  // Not a per-voice generator — RidmographCanvas.vue special-cases this
+  // style entirely (its own draw path, no per-voice line/point drawing;
+  // see its `styleName === 'reactionDiffusion'` branch) rather than
+  // calling `create` the way every other style does. Kept here only so
+  // the style dropdown and registry stay a single source of truth for
+  // labels/keys.
+  reactionDiffusion: {
+    label: 'Reaction-Diffusion',
+    create: (opts) => new ReactionDiffusion(opts),
+    ink: DEFAULT_INK,
   },
 }
 
@@ -72,6 +86,32 @@ export function voiceSignature(index, preset) {
     f4: -freqDelta * 0.5,
     p1: phaseStep,
     p3: phaseStep * 0.6,
+  }
+}
+
+/**
+ * Same idea as voiceSignature but for StrangeAttractor's a/b/c/d — small
+ * per-voice deltas so 5 voices don't all trace the identical attractor
+ * shape stacked on the same spot. Deliberately index-driven (not derived
+ * from the voice's Hz band the way voiceSignature is) rather than a
+ * fancier mapping: Clifford attractors are chaotically sensitive to their
+ * parameters in a genuinely unpredictable, non-monotonic way — empirical
+ * testing found a delta of 0.09 in this exact same direction collapsed
+ * one voice into a degenerate 4-point loop while 0.06 stayed rich, then
+ * partially recovered at 0.075 before collapsing again at 0.08. A
+ * "smarter" per-band mapping would just be more surface area for that
+ * same unpredictability to bite on. 0.05 here is empirically verified
+ * safe for all 5 voices (see the delta sweep this was tuned against) —
+ * treat that as a hard ceiling to test against, not a starting point to
+ * casually widen.
+ */
+export function attractorSignature(index) {
+  const delta = (index - 2) * 0.05
+  return {
+    a: delta,
+    b: -delta * 0.7,
+    c: delta * 0.5,
+    d: -delta * 0.4,
   }
 }
 
