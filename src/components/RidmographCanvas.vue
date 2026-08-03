@@ -59,7 +59,6 @@ let voiceStates = new Map()
 // instance. Both live outside any generator's contract entirely.
 let rdSim = null
 let rdBuffer = null
-let rdFrameCount = 0
 
 // Fewer sub-steps per drawn frame reads as more faceted/sketchy; more
 // sub-steps trace a smoother curve. This is the other half of "roughness"
@@ -218,15 +217,24 @@ function drawReactionDiffusion(p) {
   const readings = props.analyzer.getVoiceReadings(VOICE_PRESETS)
   const tempoPace = props.analyzer.getTempoPace()
 
-  rdFrameCount++
-  let debugAmountSum = 0
   for (const preset of VOICE_PRESETS) {
     const config = voiceConfig(preset.id)
     if (!config?.enabled) continue
     const reading = readings[preset.id]
     if (!reading) continue
 
-    const { ox, oy } = positionOffsetFor(preset.id, props.layoutName, p.width, p.height)
+    // Deliberately always 'scatter' here regardless of props.layoutName:
+    // verified via simulation that a single shared injection point (what
+    // every other layout, including the default 'center', collapses all
+    // 5 voices onto) settles into one small stable spike and stays there
+    // — mathematically correct Gray-Scott behavior, just visually inert.
+    // Five spread-out points instead produce five distinct blooms plus a
+    // livelier shared background immediately, without needing to wait on
+    // a slow instability that may not even arrive within a normal
+    // viewing window. The layout dropdown's per-voice starting-position
+    // concept doesn't really carry over to a shared field like this one
+    // anyway.
+    const { ox, oy } = positionOffsetFor(preset.id, 'scatter', p.width, p.height)
     const gx = rdSim.gridWidth / 2 + (ox / p.width) * rdSim.gridWidth
     const gy = rdSim.gridHeight / 2 + (oy / p.height) * rdSim.gridHeight
 
@@ -240,11 +248,7 @@ function drawReactionDiffusion(p) {
     // never actually triggers pattern formation (fingering/spots), no
     // matter how long it runs.
     const amount = reading.level * 0.3 + (reading.onset ? reading.onsetStrength * 0.9 : 0)
-    debugAmountSum += amount
     if (amount > 0) rdSim.inject(gx, gy, amount, 4)
-  }
-  if (rdFrameCount % 60 === 0) {
-    console.log('RD_FRAME_DEBUG ' + JSON.stringify({ rdFrameCount, debugAmountSum, gx0: rdSim.gridWidth/2, gy0: rdSim.gridHeight/2 }))
   }
 
   // Feed/kill drift gently with tempo so the pattern family itself
@@ -270,11 +274,6 @@ function drawReactionDiffusion(p) {
     px[o + 2] = bgB + (inkB - bgB) * t
     px[o + 3] = 255
   }
-  if (rdFrameCount % 60 === 0) {
-    let sumV = 0, maxV = 0
-    for (let i = 0; i < v.length; i++) { sumV += v[i]; maxV = Math.max(maxV, v[i]) }
-    console.log('RD_V_DEBUG ' + JSON.stringify({ rdFrameCount, avgV: sumV / v.length, maxV }))
-  }
   rdBuffer.updatePixels()
 
   // Every other style leaves the main canvas in blendMode(MULTIPLY) (see
@@ -286,7 +285,17 @@ function drawReactionDiffusion(p) {
   // darker and darker until the whole canvas crushes to black within a
   // few seconds (which is exactly what happened before this was here).
   p.blendMode(p.BLEND)
+  // p.image()'s default smoothing interpolates the ~6-7x upscale from
+  // the low-res sim grid to full canvas size — at that scale factor it
+  // blurs away the pattern's actual fingering/spot detail into a
+  // featureless soft blob (confirmed: the simulation's own V values had
+  // real spatial structure matching a hand-built reference model, but
+  // none of it survived the smoothed blit). noSmooth() here keeps each
+  // grid cell a crisp block instead, restored right after so it doesn't
+  // leak into other styles' anti-aliased line/point rendering.
+  p.noSmooth()
   p.image(rdBuffer, 0, 0, p.width, p.height)
+  p.smooth()
 }
 
 // p5's default BLEND compositing means each new translucent stroke
